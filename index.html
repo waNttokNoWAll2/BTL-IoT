@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IoT PTIT - Giám sát môi trường & Điều khiển thiết bị điện</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Chart.js local file -->
+  <script src="js/chart.min.js"></script>
+</head>
+<body>
+
+  <div class="app-container">
+    <!-- SIDEBAR (Matching Report Page 19, 22, 25, 31) -->
+    <aside class="sidebar">
+      <div class="brand-section">
+        <h1 class="brand-title">IoT PTIT</h1>
+        <p class="brand-subtitle">Cảm biến và điều khiển thiết bị điện</p>
+      </div>
+
+      <!-- Navigation Menu without icons as requested -->
+      <nav class="nav-menu">
+        <a class="nav-item active" data-view="dashboard">
+          <span>Màn hình chính</span>
+        </a>
+
+        <a class="nav-item" data-view="sensors">
+          <span>Tra cứu dữ liệu cảm biến</span>
+        </a>
+
+        <a class="nav-item" data-view="history">
+          <span>Lịch sử hoạt động</span>
+        </a>
+
+        <a class="nav-item" data-view="profile">
+          <span>Hồ sơ người dùng</span>
+        </a>
+      </nav>
+
+      <!-- Sidebar Footer: Centered username with user icon as requested -->
+      <div class="sidebar-footer" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-color);">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        <span class="user-info-text" id="sidebar-username" style="font-size: 15px; font-weight: 700; color: var(--primary-color);">admin</span>
+      </div>
+    </aside>
+
+    <!-- MAIN VIEW CONTAINER -->
+    <main class="main-content" id="main-view">
+      <!-- Dynamic Views Loaded Here via app.js -->
+    </main>
+  </div>
+
+  <!-- AUTH SCREEN (Màn hình Đăng nhập & Đăng ký chuyên dụng theo UC01) -->
+  <div id="auth-screen" class="auth-screen-wrapper" style="display: none;">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="auth-logo">IoT PTIT</div>
+        <p class="auth-subtitle">Cảm biến & điều khiển thiết bị điện (BTL IoT PTIT)</p>
+      </div>
+
+      <div class="auth-header">
+        <h3 id="auth-form-title">Đăng nhập</h3>
+        <p id="auth-form-desc" style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">Nhập thông tin tài khoản để truy cập hệ thống</p>
+      </div>
+
+      <form id="auth-form">
+        <!-- Tên đăng nhập (user_name) -->
+        <div class="form-group">
+          <label class="form-label">Tên đăng nhập (user_name) <span style="color: #ef4444;">*</span></label>
+          <input type="text" id="auth-username" class="form-input" value="admin" required placeholder="Nhập username">
+        </div>
+
+        <!-- Mật khẩu (password) -->
+        <div class="form-group">
+          <label class="form-label">Mật khẩu (password) <span style="color: #ef4444;">*</span></label>
+          <input type="password" id="auth-password" class="form-input" value="admin12@" required placeholder="Nhập mật khẩu">
+        </div>
+
+        <!-- Các trường Đăng ký theo mẫu CSDL tài liệu (UC01.02) -->
+        <div id="register-fields" style="display: none;">
+          <!-- Xác nhận mật khẩu -->
+          <div class="form-group">
+            <label class="form-label">Xác nhận mật khẩu <span style="color: #ef4444;">*</span></label>
+            <input type="password" id="auth-confirmpassword" class="form-input" placeholder="Nhập lại mật khẩu">
+          </div>
+
+          <!-- Họ và tên (full_name) -->
+          <div class="form-group">
+            <label class="form-label">Họ và tên (full_name) <span style="color: #ef4444;">*</span></label>
+            <input type="text" id="auth-fullname" class="form-input" placeholder="VD: Nguyễn Ngọc Minh">
+          </div>
+
+          <!-- Mã sinh viên (student_code) -->
+          <div class="form-group">
+            <label class="form-label">Mã sinh viên (student_code) <span style="color: #ef4444;">*</span></label>
+            <input type="text" id="auth-studentcode" class="form-input" placeholder="VD: B23DCAT197">
+          </div>
+
+          <!-- Lớp hành chính (class_code) -->
+          <div class="form-group">
+            <label class="form-label">Lớp hành chính (class_code) <span style="color: #ef4444;">*</span></label>
+            <input type="text" id="auth-classcode" class="form-input" placeholder="VD: D23CQAT00-B">
+          </div>
+        </div>
+
+        <button type="submit" id="auth-submit-btn" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 12px; font-weight: 700; font-size: 14px; margin-top: 10px; border-radius: 8px;">Đăng nhập</button>
+
+        <!-- Toggle Chuyển qua lại giữa Đăng nhập & Đăng ký -->
+        <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 13px; color: var(--text-muted); display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <span id="auth-toggle-prompt">Chưa có tài khoản?</span>
+          <button type="button" id="auth-toggle-btn" class="btn btn-outline" style="padding: 5px 12px; font-size: 12px; font-weight: 700; color: var(--primary-color); border-color: var(--primary-color);">Đăng ký tài khoản</button>
+        </div>
+
+        <!-- Gợi ý tài khoản demo -->
+        <div id="demo-account-hint" style="margin-top: 16px; background: #f0fdf4; border: 1px dashed #86efac; border-radius: 8px; padding: 10px; font-size: 12px; color: #166534; cursor: pointer;" onclick="fillDemoAccount()">
+          💡 <strong>Tài khoản có sẵn:</strong> <code>admin</code> | Mật khẩu: <code>admin12@</code> (Bấm để điền nhanh)
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
