@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
-const { User, SensorData, SensorRecord, Device, ActionHistory } = require('./models');
+const { User, SensorData, SensorRecord, Device, ActionHistory, getNextSequence } = require('./models');
 
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'iot_ptit_secret_key_2026';
@@ -39,7 +39,7 @@ function broadcast(message) {
 }
 
 wss.on('connection', ws => {
-  console.log('🔌 New Web Client connected via WebSocket');
+  console.log(' New Web Client connected via WebSocket');
   ws.send(JSON.stringify({ type: 'CONNECTED', message: 'WebSocket connection established' }));
 });
 
@@ -51,13 +51,12 @@ let lastTelemetryReceivedTime = 0;
 let lastSimTemp = 28.5;
 let lastSimHum = 65.0;
 let lastSimLight = 580;
-
 mqttClient.on('connect', () => {
-  console.log('📡 Connected to MQTT Broker:', MQTT_BROKER_URL);
+  console.log(' Connected to MQTT Broker:', MQTT_BROKER_URL);
   // Subscribe to both device/ESP32 and wildcard topics
   mqttClient.subscribe(['device/+/telemetry', 'device/+/ack', 'ESP32/device/telemetry', 'ESP32/device/ack'], (err) => {
     if (!err) {
-      console.log('✅ Subscribed to MQTT topics: device/+/telemetry & device/+/ack');
+      console.log('Subscribed to MQTT topics: device/+/telemetry & device/+/ack');
     }
   });
 });
@@ -76,14 +75,29 @@ mqttClient.on('message', async (topic, payload) => {
       const deviceId = data.deviceId || 'ESP32';
 
       if (!isNaN(temperature) && !isNaN(humidity)) {
+        const measuredAt = new Date();
+        const lightVal = isNaN(light) ? 0 : light;
+
         const newRecord = new SensorData({
           device_id: deviceId,
           temperature,
           humidity,
-          light: isNaN(light) ? 500 : light,
-          measured_at: new Date()
+          light: lightVal,
+          measured_at: measuredAt
         });
         await newRecord.save();
+
+        const [idTemp, idHum, idLight] = await Promise.all([
+          getNextSequence('sensor_record_id'),
+          getNextSequence('sensor_record_id'),
+          getNextSequence('sensor_record_id')
+        ]);
+
+        await SensorRecord.insertMany([
+          { id: idTemp, user_id: 1, sensor_type: 'Nhiệt độ', sensor_value: temperature, unit: '°C', measured_at: measuredAt },
+          { id: idHum, user_id: 1, sensor_type: 'Độ ẩm', sensor_value: humidity, unit: '%', measured_at: measuredAt },
+          { id: idLight, user_id: 1, sensor_type: 'Ánh sáng', sensor_value: lightVal, unit: 'lux', measured_at: measuredAt }
+        ]);
 
         // Broadcast to web clients
         broadcast({
@@ -93,8 +107,8 @@ mqttClient.on('message', async (topic, payload) => {
             deviceId,
             temperature,
             humidity,
-            light: newRecord.light,
-            measured_at: newRecord.measured_at,
+            light: lightVal,
+            measured_at: measuredAt,
             source: 'HARDWARE'
           }
         });
@@ -104,7 +118,7 @@ mqttClient.on('message', async (topic, payload) => {
     // 2. ACK MESSAGE (UC04)
     if (topic.endsWith('/ack')) {
       const { requestId, deviceCode, status } = data;
-      console.log(`📩 Received ACK: requestId=${requestId}, deviceCode=${deviceCode}, status=${status}`);
+      console.log(` Received ACK: requestId=${requestId}, deviceCode=${deviceCode}, status=${status}`);
 
       if (requestId && pendingCommands.has(requestId)) {
         const pending = pendingCommands.get(requestId);
@@ -124,7 +138,7 @@ mqttClient.on('message', async (topic, payload) => {
         const devName = pending.deviceCode;
         const historyRecord = new ActionHistory({
           user_id: 1,
-          device_id: pending.deviceCode === 'LAMP_01' ? '01' : (pending.deviceCode === 'LAMP_02' ? '02' : '03'),
+          device_id: pending.deviceCode.replace('LAMP_', ''),
           device_code: devName,
           device_name: devName,
           user_name: 'admin',
@@ -163,54 +177,9 @@ mqttClient.on('message', async (topic, payload) => {
 
 // ======================= REALTIME CONTINUOUS STREAMER =======================
 // Tự động ghi nhận dữ liệu cảm biến định kỳ mỗi 2 giây (2000ms):
-// Khi ESP32 chưa gửi tin (ngắt kết nối hoặc chưa cắm), hệ thống tự động sinh dữ liệu mỗi 2 giây
+// Khi ESP32 chưa gửi tin (ngắt kết nối hoặc chưa cắm), hệ thống không sinh dữ liệu giả
 // Khi ESP32 gửi dữ liệu (TELEMETRY_INTERVAL = 2s), hệ thống ưu tiên 100% dữ liệu thực từ mạch phần cứng.
-setInterval(async () => {
-  try {
-    const now = Date.now();
-    // Nếu ESP32 gửi tin trong vòng 4 giây qua thì để dữ liệu thực chạy, không sinh giả lập
-    if (now - lastTelemetryReceivedTime < 4000) {
-      return;
-    }
 
-    // Biến thiên tự nhiên mượt mà cho DHT22 và LDR
-    lastSimTemp = Math.round((lastSimTemp + (Math.random() * 0.6 - 0.3)) * 10) / 10;
-    if (lastSimTemp < 24.5) lastSimTemp = 25.0;
-    if (lastSimTemp > 33.5) lastSimTemp = 32.8;
-
-    lastSimHum = Math.round((lastSimHum + (Math.random() * 1.2 - 0.6)) * 10) / 10;
-    if (lastSimHum < 50.0) lastSimHum = 52.5;
-    if (lastSimHum > 78.0) lastSimHum = 76.0;
-
-    lastSimLight = Math.round(lastSimLight + (Math.random() * 24 - 12));
-    if (lastSimLight < 350) lastSimLight = 380;
-    if (lastSimLight > 850) lastSimLight = 820;
-
-    const newRecord = new SensorData({
-      device_id: 'ESP32',
-      temperature: lastSimTemp,
-      humidity: lastSimHum,
-      light: lastSimLight,
-      measured_at: new Date()
-    });
-    await newRecord.save();
-
-    broadcast({
-      type: 'TELEMETRY',
-      data: {
-        id: newRecord.id,
-        deviceId: 'ESP32',
-        temperature: newRecord.temperature,
-        humidity: newRecord.humidity,
-        light: newRecord.light,
-        measured_at: newRecord.measured_at,
-        source: 'LIVE_STREAM'
-      }
-    });
-  } catch (err) {
-    // Không log lỗi ngắt kết nối tạm
-  }
-}, 2000);
 
 // ======================= REST API ROUTES =======================
 
@@ -349,10 +318,20 @@ app.get('/api/profile', async (req, res) => {
 app.get('/api/sensors/latest', async (req, res) => {
   try {
     const latest = await SensorData.findOne().sort({ measured_at: -1 });
-    if (!latest) {
-      return res.json({ temperature: 25.0, humidity: 60.0, light: 520, measured_at: new Date() });
-    }
-    res.json(latest);
+    if (latest) return res.json(latest);
+
+    // Dự phòng: lấy giá trị gần nhất từng loại trong bảng lịch sử SensorRecord
+    const [lastTemp, lastHum, lastLight] = await Promise.all([
+      SensorRecord.findOne({ sensor_type: 'Nhiệt độ' }).sort({ measured_at: -1 }),
+      SensorRecord.findOne({ sensor_type: 'Độ ẩm' }).sort({ measured_at: -1 }),
+      SensorRecord.findOne({ sensor_type: 'Ánh sáng' }).sort({ measured_at: -1 })
+    ]);
+    res.json({
+      temperature: lastTemp ? lastTemp.sensor_value : null,
+      humidity: lastHum ? lastHum.sensor_value : null,
+      light: lastLight ? lastLight.sensor_value : null,
+      measured_at: lastTemp ? lastTemp.measured_at : null
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -472,8 +451,25 @@ app.get('/api/sensor-data', async (req, res) => {
     }
 
     const countPipeline = [...pipeline, { $count: 'total' }];
-    const countResult = await SensorRecord.aggregate(countPipeline);
-    const total = countResult.length > 0 ? countResult[0].total : 0;
+    let countResult = await SensorRecord.aggregate(countPipeline);
+    let total = countResult.length > 0 ? countResult[0].total : 0;
+
+    if (total === 0 && !keyword && sensorType === 'all') {
+      const existingTelemetry = await SensorData.find().sort({ measured_at: -1 }).limit(50);
+      if (existingTelemetry.length > 0) {
+        const syncDocs = [];
+        for (const item of existingTelemetry.reverse()) {
+          syncDocs.push(
+              { user_id: 1, sensor_type: 'Nhiệt độ', sensor_value: item.temperature, unit: '°C', measured_at: item.measured_at },
+              { user_id: 1, sensor_type: 'Độ ẩm', sensor_value: item.humidity, unit: '%', measured_at: item.measured_at },
+              { user_id: 1, sensor_type: 'Ánh sáng', sensor_value: item.light, unit: 'lux', measured_at: item.measured_at }
+          );
+        }
+        await SensorRecord.insertMany(syncDocs);
+        countResult = await SensorRecord.aggregate(countPipeline);
+        total = countResult.length > 0 ? countResult[0].total : 0;
+      }
+    }
 
     pipeline.push({ $sort: { measured_at: sortDirection, id: sortDirection } });
     pipeline.push({ $skip: (page - 1) * pageSize });
@@ -497,7 +493,18 @@ app.get('/api/sensor-data', async (req, res) => {
 // 7. UC04.01 - Get Device List
 app.get('/api/devices', async (req, res) => {
   try {
-    const devices = await Device.find().sort({ relay: 1 });
+    const extraLamps = [
+      { code: 'LAMP_04', name: 'Đèn 4', relay: 4, current_status: 'OFF' },
+      { code: 'LAMP_05', name: 'Đèn 5', relay: 5, current_status: 'OFF' },
+      { code: 'LAMP_06', name: 'Đèn 6', relay: 6, current_status: 'OFF' },
+      { code: 'LAMP_07', name: 'Đèn 7', relay: 7, current_status: 'OFF' }
+    ];
+    for (const lamp of extraLamps) {
+      await Device.updateOne({ code: lamp.code }, { $setOnInsert: lamp }, { upsert: true });
+    }
+
+    const filter = req.query.type ? { type: req.query.type } : { code: { $regex: '^LAMP_' } };
+    const devices = await Device.find(filter).sort({ relay: 1 });
     res.json(devices);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -517,20 +524,37 @@ app.post('/api/devices/:deviceCode/toggle', async (req, res) => {
   const startTime = Date.now();
   const latency = Math.floor(Math.random() * 20 + 25); // Độ trễ phản hồi thực tế 25-45ms
   const actionText = act === 'ON' ? 'Bật' : 'Tắt';
-  const deviceName = deviceCode === 'LAMP_01' ? 'Đèn 1' : (deviceCode === 'LAMP_02' ? 'Đèn 2' : (deviceCode === 'LAMP_03' ? 'Đèn 3' : deviceCode));
-  const deviceId = deviceCode === 'LAMP_01' ? '01' : (deviceCode === 'LAMP_02' ? '02' : (deviceCode === 'LAMP_03' ? '03' : '00'));
+  const deviceNameMap = {
+    LAMP_01: 'Đèn 1',
+    LAMP_02: 'Đèn 2',
+    LAMP_03: 'Đèn 3',
+    LAMP_04: 'Đèn 4',
+    LAMP_05: 'Đèn 5',
+    LAMP_06: 'Đèn 6',
+    LAMP_07: 'Đèn 7'
+  };
+  const deviceIdMap = {
+    LAMP_01: '01',
+    LAMP_02: '02',
+    LAMP_03: '03',
+    LAMP_04: '04',
+    LAMP_05: '05',
+    LAMP_06: '06',
+    LAMP_07: '07'
+  };
+  const deviceName = deviceNameMap[deviceCode] || deviceCode;
+  const deviceId = deviceIdMap[deviceCode] || '00';
   const requestId = 'req_' + Date.now();
 
-  // 1. Luôn bắn lệnh ra MQTT Broker (nếu ESP32 có cắm thì mạch nhận và bật chân GPIO ngay)
+  // Gửi lệnh MQTT xuống ESP32 cho tất cả các đèn (LAMP_01..07)
   const commandPayload = JSON.stringify({
     requestId,
     deviceCode,
     action: act
   });
   mqttClient.publish('ESP32/device/command', commandPayload);
-  //mqttClient.publish('device/command', commandPayload);
-  console.log(`📤 [DEVICE CONTROL] Published: ${commandPayload}`);
-
+  mqttClient.publish('device/ESP32/command', commandPayload);
+  console.log(` [DEVICE CONTROL] Published: ${commandPayload}`);
   try {
     // 2. Cập nhật ngay trạng thái thiết bị trong CSDL MongoDB
     await Device.findOneAndUpdate(
@@ -583,44 +607,48 @@ app.get('/api/action-history', async (req, res) => {
   try {
     const page = Math.max(parseInt(req.query.page) || 1, 1);
     const pageSize = Math.max(parseInt(req.query.pageSize) || 10, 1);
-    const filterCol = (req.query.filterCol || 'all').trim();
-    const filterVal = (req.query.filterVal || '').trim();
+    const deviceName = (req.query.device_name || 'all').trim();
+    const actionType = (req.query.action || 'all').trim();
+    const statusVal = (req.query.status || 'all').trim();
     const keyword = (req.query.keyword || req.query.searchTime || req.query.q || '').trim();
     const sort = (req.query.sort || 'desc').toLowerCase();
     const sortDirection = sort === 'asc' ? 1 : -1;
 
     let matchConditions = [];
 
-    // 1. Lọc theo dropdown (Tên thiết bị / Hành động / Trạng thái)
-    if (filterCol && filterCol !== 'all' && filterVal) {
-      if (filterCol === 'device_name') {
-        matchConditions.push({
-          $or: [
-            { device_name: { $regex: `^${filterVal}$`, $options: 'i' } },
-            { device_code: { $regex: `^${filterVal}$`, $options: 'i' } }
-          ]
-        });
-      } else if (filterCol === 'action') {
-        if (filterVal.toUpperCase() === 'BẬT') {
-          matchConditions.push({ action: { $in: ['BẬT', 'Bật', 'ON', 'on'] } });
-        } else if (filterVal.toUpperCase() === 'TẮT') {
-          matchConditions.push({ action: { $in: ['TẮT', 'Tắt', 'OFF', 'off'] } });
-        } else {
-          matchConditions.push({ action: { $regex: filterVal, $options: 'i' } });
-        }
-      } else if (filterCol === 'status') {
-        if (filterVal === 'Thành công') {
-          matchConditions.push({ status: { $in: ['Thành công', 'SUCCESS'] } });
-        } else if (filterVal === 'Thất bại') {
-          matchConditions.push({ status: { $in: ['Thất bại', 'FAILED', 'TIMEOUT'] } });
-        } else if (filterVal === 'Chờ') {
-          matchConditions.push({ status: { $in: ['Chờ', 'PENDING'] } });
-        } else {
-          matchConditions.push({ status: { $regex: filterVal, $options: 'i' } });
-        }
+    // 1. Lọc theo cột Tên thiết bị
+    if (deviceName && deviceName !== 'all') {
+      matchConditions.push({
+        $or: [
+          { device_name: { $regex: `^${deviceName}$`, $options: 'i' } },
+          { device_code: { $regex: `^${deviceName}$`, $options: 'i' } }
+        ]
+      });
+    }
+
+    // 2. Lọc theo cột Hành động (BẬT / TẮT)
+    if (actionType && actionType !== 'all') {
+      if (actionType.toUpperCase() === 'BẬT') {
+        matchConditions.push({ action: { $in: ['BẬT', 'Bật', 'ON', 'on'] } });
+      } else if (actionType.toUpperCase() === 'TẮT') {
+        matchConditions.push({ action: { $in: ['TẮT', 'Tắt', 'OFF', 'off'] } });
+      } else {
+        matchConditions.push({ action: { $regex: actionType, $options: 'i' } });
       }
     }
 
+    // 3. Lọc theo cột Trạng thái (Thành công / Thất bại / Chờ)
+    if (statusVal && statusVal !== 'all') {
+      if (statusVal === 'Thành công') {
+        matchConditions.push({ status: { $in: ['Thành công', 'SUCCESS'] } });
+      } else if (statusVal === 'Thất bại') {
+        matchConditions.push({ status: { $in: ['Thất bại', 'FAILED', 'TIMEOUT'] } });
+      } else if (statusVal === 'Chờ') {
+        matchConditions.push({ status: { $in: ['Chờ', 'PENDING'] } });
+      } else {
+        matchConditions.push({ status: { $regex: statusVal, $options: 'i' } });
+      }
+    }
     // 2. Lọc kết hợp thêm từ ô tìm kiếm (thời gian, mã, từ khóa...)
     if (keyword) {
       const dateRange = buildDateTimeMatchQuery('respond_time', keyword);
@@ -692,7 +720,7 @@ app.get('/api/action-history', async (req, res) => {
 });
 
 // Start Server
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`
 🚀 ===================================================
    IoT PTIT Web Dashboard & Service Layer

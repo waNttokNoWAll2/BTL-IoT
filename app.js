@@ -5,7 +5,11 @@ let currentDevices = [];
 let wsClient = null;
 let isTimeAxisVisible = true;
 let chartFullTimestamps = [];
-
+let chart1 = null; // Biểu đồ 1: 2 cảm biến đầu (Nhiệt độ & Độ ẩm)
+let chart2 = null; // Biểu đồ 2: 2 cảm biến sau (Ánh sáng & Nhiệt độ)
+let isLiveTimeAxis1 = true;
+let isLiveTimeAxis2 = true;
+let liveChartFullTimestamps = [];
 // phan trang va so luong
 let sensorPageState = { 
   page: 1, 
@@ -18,12 +22,13 @@ let sensorPageState = {
 let historyPageState = {
   page: 1,
   pageSize: 10,
-  filterValue: 'all',
+  deviceName: 'all',
+  actionType: 'all',
+  status: 'all',
   keyword: '',
   sort: 'desc',
   total: 0
 };
-
 // Thêm 3 dòng này để quản lý trạng thái chờ 850ms và đổi con trỏ chuột
 const pendingDeviceToggles = new Set();
 const DEVICE_SWITCH_DELAY_MS = 850;
@@ -36,7 +41,7 @@ function setWaitingCursor(isWaiting) {
   });
 }
 
-// Thong bao cac tac vu vua thuc hien
+//Thông báo các hành động vừa thực hiện dạng nhanh toast
 function showToast(message, type = 'success') {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
@@ -134,6 +139,9 @@ function navigateTo(viewName) {
   switch (viewName) {
     case 'dashboard':
       renderDashboard(mainView);
+      break;
+    case 'live-dashboard':
+      renderLiveDashboard(mainView);
       break;
     case 'sensors':
       renderSensorTable(mainView);
@@ -243,7 +251,293 @@ async function renderDashboard(container) {
 
   initDashboardData();
 }
+// ======================= MÀN HÌNH MỚI =======================
+async function renderLiveDashboard(container) {
+  container.innerHTML = `
+    <div class="content-header">
+      <div>
+        <h2 class="page-title">Dashboard Mới</h2>
+        <p class="page-subtitle">Giám sát 4 khung cảm biến (2 khung Nhiệt độ) và điều khiển 4 đèn LED</p>
+      </div>
+      <div id="status-badge" class="mqtt-badge">
+        <span class="mqtt-dot"></span> MQTT Online (ESP32 Live)
+      </div>
+    </div>
 
+<!-- 1. HÀNG TRÊN CÙNG: 4 KHUNG CẢM BIẾN THẲNG 1 HÀNG -->
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px;">
+      <!-- Ô 1: Nhiệt độ 1 -->
+      <div class="metric-card" style="min-width: 0; padding: 16px;">
+        <div class="metric-info">
+          <h4 style="font-size: 13px;">Nhiệt độ 1 (DHT22)</h4>
+          <div class="metric-value-row">
+            <span class="metric-val val-temp" id="live-val-temp1" style="font-size: 24px;">-- °C</span>
+          </div>
+        </div>
+        <div class="metric-icon-wrap icon-temp" style="width: 40px; height: 40px; flex-shrink: 0;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+        </div>
+      </div>
+
+      <!-- Ô 2: Độ ẩm -->
+      <div class="metric-card" style="min-width: 0; padding: 16px;">
+        <div class="metric-info">
+          <h4 style="font-size: 13px;">Độ ẩm (DHT22)</h4>
+          <div class="metric-value-row">
+            <span class="metric-val val-hum" id="live-val-hum" style="font-size: 24px;">-- %</span>
+          </div>
+        </div>
+        <div class="metric-icon-wrap icon-hum" style="width: 40px; height: 40px; flex-shrink: 0;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+        </div>
+      </div>
+
+      <!-- Ô 3: Cường độ ánh sáng -->
+      <div class="metric-card" style="min-width: 0; padding: 16px;">
+        <div class="metric-info">
+          <h4 style="font-size: 13px;">Ánh sáng (LDR)</h4>
+          <div class="metric-value-row">
+            <span class="metric-val val-light" id="live-val-light" style="font-size: 24px;">-- lux</span>
+          </div>
+        </div>
+        <div class="metric-icon-wrap icon-light" style="width: 40px; height: 40px; flex-shrink: 0;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y1="12"/><line x1="21" y1="12" x2="23" y1="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </div>
+      </div>
+
+      <!-- Ô 4: Nhiệt độ 2 -->
+      <div class="metric-card" style="min-width: 0; padding: 16px;">
+        <div class="metric-info">
+          <h4 style="font-size: 13px;">Nhiệt độ 2 (DHT22)</h4>
+          <div class="metric-value-row">
+            <span class="metric-val val-temp" id="live-val-temp2" style="font-size: 24px;">-- °C</span>
+          </div>
+        </div>
+        <div class="metric-icon-wrap icon-temp" style="width: 40px; height: 40px; flex-shrink: 0;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+        </div>
+      </div>
+    </div>
+<!-- 2. HÀNG GIỮA: 2 BIỂU ĐỒ TÁCH BIỆT -->
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px;">
+      <!-- Biểu đồ 1: Nhiệt độ & Độ ẩm -->
+      <div class="chart-card">
+        <div class="card-header-row">
+          <div class="card-title">Biểu đồ 1: Nhiệt độ & Độ ẩm</div>
+          <div class="chart-legends">
+            <div class="legend-item"><span class="legend-dot" style="background: #ef4444;"></span> <span style="color: #ef4444; font-weight: 700;">Nhiệt độ(°C)</span></div>
+            <div class="legend-item"><span class="legend-dot" style="background: #0284c7;"></span> <span style="color: #0284c7; font-weight: 700;">Độ ẩm(%)</span></div>
+            <button class="btn btn-outline" style="padding: 4px 10px; font-size: 11px; margin-left: 8px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;" onclick="toggleLiveTimeAxis(1)">
+              <span id="live-time-toggle-1">Ẩn trục giờ</span>
+            </button>
+          </div>
+        </div>
+        <div class="chart-container" style="height: 260px;">
+          <canvas id="liveChart1"></canvas>
+        </div>
+      </div>
+
+      <!-- Biểu đồ 2: Ánh sáng & Nhiệt độ -->
+      <div class="chart-card">
+        <div class="card-header-row">
+          <div class="card-title">Biểu đồ 2: Ánh sáng & Nhiệt độ</div>
+          <div class="chart-legends">
+            <div class="legend-item"><span class="legend-dot" style="background: #d97706;"></span> <span style="color: #d97706; font-weight: 700;">Ánh sáng(lux)</span></div>
+            <div class="legend-item"><span class="legend-dot" style="background: #ef4444;"></span> <span style="color: #ef4444; font-weight: 700;">Nhiệt độ(°C)</span></div>
+            <button class="btn btn-outline" style="padding: 4px 10px; font-size: 11px; margin-left: 8px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;" onclick="toggleLiveTimeAxis(2)">
+              <span id="live-time-toggle-2">Ẩn trục giờ</span>
+            </button>
+          </div>
+        </div>
+        <div class="chart-container" style="height: 260px;">
+          <canvas id="liveChart2"></canvas>
+        </div>
+      </div>
+    </div>
+
+<!-- 3. HÀNG DƯỚI CÙNG: BẢNG ĐIỀU KHIỂN 4 ĐÈN LED THẲNG 1 HÀNG -->
+  <div class="devices-card">
+    <div class="card-header-row">
+      <div class="card-title">Bảng điều khiển thiết bị (4 đèn)</div>
+      <div style="display: flex; gap: 6px;">
+        <button class="btn btn-outline" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; cursor: pointer;" onclick="toggleAllDevices('ON')">Bật hết</button>
+        <button class="btn btn-outline" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; cursor: pointer;" onclick="toggleAllDevices('OFF')">Tắt hết</button>
+      </div>
+    </div>
+    <div id="live-device-list-container" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;">
+      <div style="text-align: center; color: var(--text-muted); padding: 20px;">Đang tải danh sách thiết bị...</div>
+    </div>
+  </div>
+  `;
+
+  await initLiveDashboardData();
+}
+
+async function initLiveDashboardData() {
+  try {
+    const [latestRes, histRes] = await Promise.all([
+      fetch(`${API_BASE}/api/sensors/latest`),
+      fetch(`${API_BASE}/api/sensors/history?limit=20`)
+    ]);
+    const latest = await latestRes.json();
+    const history = await histRes.json();
+
+    initTwoLiveCharts(history);
+    updateLiveDashboardRealtime(latest);
+    await loadDevices('live-device-list-container', true);
+  } catch (err) {
+    console.error('Lỗi khởi tạo Màn hình mới:', err);
+  }
+}
+
+function createLiveChartOptions(isAxisVisible) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    layout: { padding: { left: 0, right: 0, top: 10, bottom: 0 } },
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        enabled: true,
+        backgroundColor: 'rgba(15, 23, 42, 0.92)',
+        titleColor: '#38bdf8',
+        titleFont: { size: 13, weight: 'bold' },
+        bodyFont: { size: 12 },
+        padding: 12,
+        cornerRadius: 8,
+        displayColors: true,
+        callbacks: {
+          title: function(items) {
+            if (!items || items.length === 0) return '';
+            const idx = items[0].dataIndex;
+            return 'Thời gian: ' + (liveChartFullTimestamps[idx] || items[0].label);
+          },
+          label: function(ctx) {
+            return ` ${ctx.dataset.label}: ${ctx.parsed.y}`;
+          }
+        }
+      }
+    },
+    scales: {
+      x: {
+        display: isAxisVisible,
+        offset: false,
+        ticks: { maxRotation: 0, minRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { size: 11, weight: '600' }, color: '#64748b' },
+        grid: { display: false, drawBorder: false },
+        border: { display: false }
+      },
+      y: {
+        type: 'linear',
+        display: true,
+        position: 'left',
+        beginAtZero: true,
+        ticks: { font: { size: 11, weight: '600' }, color: '#64748b' },
+        grid: { display: false, drawBorder: false },
+        border: { display: false }
+      }
+    }
+  };
+}
+
+function initTwoLiveCharts(historyData) {
+  liveChartFullTimestamps = historyData.map(item => formatDateTime(item.measured_at));
+
+  const labels = historyData.map(item => {
+    const d = new Date(item.measured_at);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  });
+
+  if (chart1) chart1.destroy();
+  if (chart2) chart2.destroy();
+
+  const ctx1 = document.getElementById('liveChart1');
+  const ctx2 = document.getElementById('liveChart2');
+  if (!ctx1 || !ctx2) return;
+
+  chart1 = new Chart(ctx1, {
+    type: 'line',
+    data: {
+      labels: [...labels],
+      datasets: [
+        { label: 'Nhiệt độ (°C)', data: historyData.map(i => Number(i.temperature)), borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.08)', fill: true, tension: 0.35 },
+        { label: 'Độ ẩm (%)', data: historyData.map(i => Number(i.humidity)), borderColor: '#0284c7', backgroundColor: 'rgba(2, 132, 199, 0.08)', fill: true, tension: 0.35 }
+      ]
+    },
+    options: createLiveChartOptions(isLiveTimeAxis1)
+  });
+
+  chart2 = new Chart(ctx2, {
+    type: 'line',
+    data: {
+      labels: [...labels],
+      datasets: [
+        { label: 'Ánh sáng (lux)', data: historyData.map(i => Number(i.light)), borderColor: '#eab308', backgroundColor: 'rgba(234, 179, 8, 0.06)', fill: true, tension: 0.35 },
+        { label: 'Nhiệt độ (°C)', data: historyData.map(i => Number(i.temperature)), borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.08)', fill: true, tension: 0.35 }
+      ]
+    },
+    options: createLiveChartOptions(isLiveTimeAxis2)
+  });
+}
+
+window.toggleLiveTimeAxis = function(chartNum) {
+  if (chartNum === 1 && chart1) {
+    isLiveTimeAxis1 = !isLiveTimeAxis1;
+    chart1.options.scales.x.display = isLiveTimeAxis1;
+    chart1.update();
+    const el = document.getElementById('live-time-toggle-1');
+    if (el) el.innerText = isLiveTimeAxis1 ? 'Ẩn trục giờ' : 'Hiện trục giờ';
+  } else if (chartNum === 2 && chart2) {
+    isLiveTimeAxis2 = !isLiveTimeAxis2;
+    chart2.options.scales.x.display = isLiveTimeAxis2;
+    chart2.update();
+    const el = document.getElementById('live-time-toggle-2');
+    if (el) el.innerText = isLiveTimeAxis2 ? 'Ẩn trục giờ' : 'Hiện trục giờ';
+  }
+};
+
+function updateLiveDashboardRealtime(data) {
+  if (!data) return;
+  const temp = Number(data.temperature);
+  const hum = Number(data.humidity);
+  const light = Number(data.light);
+
+  const setVal = (id, text) => { const el = document.getElementById(id); if (el) el.innerText = text; };
+  setVal('live-val-temp1', `${temp} °C`);
+  setVal('live-val-temp2', `${temp} °C`);
+  setVal('live-val-hum', `${hum} %`);
+  setVal('live-val-light', `${light} lux`);
+
+  if (chart1 && chart2) {
+    const d = new Date(data.measured_at || Date.now());
+    const label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+
+    liveChartFullTimestamps.push(formatDateTime(d));
+    if (liveChartFullTimestamps.length > 20) liveChartFullTimestamps.shift();
+
+    // Cập nhật Biểu đồ 1: Nhiệt độ & Độ ẩm
+
+    chart1.data.labels.push(label);
+    chart1.data.datasets[0].data.push(temp);
+    chart1.data.datasets[1].data.push(hum);
+    if (chart1.data.labels.length > 20) {
+      chart1.data.labels.shift();
+      chart1.data.datasets[0].data.shift();
+      chart1.data.datasets[1].data.shift();
+    }
+    chart1.update('none');
+
+    chart2.data.labels.push(label);
+    chart2.data.datasets[0].data.push(light);
+    chart2.data.datasets[1].data.push(temp);
+    if (chart2.data.labels.length > 20) {
+      chart2.data.labels.shift();
+      chart2.data.datasets[0].data.shift();
+      chart2.data.datasets[1].data.shift();
+    }
+    chart2.update('none');
+  }
+}
 async function initDashboardData() {
   try {
     // 1. Fetch Latest Value
@@ -444,6 +738,10 @@ window.toggleTimeAxis = function() {
 };
 
 function handleIncomingTelemetry(data) {
+  if (!data || data.source !== 'HARDWARE') {
+    return;
+  }
+
   // 1. Update Cards
   updateMetricCards(data);
 
@@ -459,7 +757,6 @@ function handleIncomingTelemetry(data) {
     telemetryChart.data.datasets[1].data.push(Number(data.humidity));
     telemetryChart.data.datasets[2].data.push(Number(data.light));
 
-    // Keep max 20 points
     if (telemetryChart.data.labels.length > 20) {
       telemetryChart.data.labels.shift();
       chartFullTimestamps.shift();
@@ -467,18 +764,44 @@ function handleIncomingTelemetry(data) {
       telemetryChart.data.datasets[1].data.shift();
       telemetryChart.data.datasets[2].data.shift();
     }
-    telemetryChart.update('none'); // Cập nhật mượt mà liên tục theo thời gian thực
+    telemetryChart.update('none');
+  }
+
+  if (currentView === 'live-dashboard') {
+    updateLiveDashboardRealtime(data);
+  }
+
+  if (currentView === 'sensors' && sensorPageState.page === 1) {
+    loadSensorData();
   }
 }
 
 // Device Control Logic
-async function loadDevices() {
-  const container = document.getElementById('device-list-container');
+async function loadDevices(containerId = 'device-list-container', onlyNewLamps = false) {
+  const container = document.getElementById(containerId);
   if (!container) return;
 
   try {
     const res = await fetch(`${API_BASE}/api/devices`);
-    currentDevices = await res.json();
+    const allDevices = await res.json();
+
+    const newLampSpecs = [
+      { code: 'LAMP_04', name: 'Đèn 4', relay: 4, current_status: 'OFF' },
+      { code: 'LAMP_05', name: 'Đèn 5', relay: 5, current_status: 'OFF' },
+      { code: 'LAMP_06', name: 'Đèn 6', relay: 6, current_status: 'OFF' },
+      { code: 'LAMP_07', name: 'Đèn 7', relay: 7, current_status: 'OFF' }
+    ];
+
+    newLampSpecs.forEach(spec => {
+      if (!allDevices.some(d => d.code === spec.code)) {
+        allDevices.push(spec);
+      }
+    });
+
+    const newCodes = ['LAMP_04', 'LAMP_05', 'LAMP_06', 'LAMP_07'];
+    currentDevices = onlyNewLamps
+        ? allDevices.filter(d => newCodes.includes(d.code))
+        : allDevices.filter(d => !newCodes.includes(d.code));
 
     container.innerHTML = currentDevices.map(dev => `
       <div class="device-item" id="device-item-${dev.code}">
@@ -532,7 +855,11 @@ async function onDeviceToggle(deviceCode, isChecked) {
     const [result] = await Promise.all([fetchPromise, waitDelay]);
 
     if (result.ok && result.data.success) {
-      const devName = result.data.deviceName || (deviceCode === 'LAMP_01' ? 'Đèn 1' : (deviceCode === 'LAMP_02' ? 'Đèn 2' : (deviceCode === 'LAMP_03' ? 'Đèn 3' : deviceCode)));
+      const defaultNames = {
+        LAMP_01: 'Đèn 1', LAMP_02: 'Đèn 2', LAMP_03: 'Đèn 3',
+        LAMP_04: 'Đèn 4', LAMP_05: 'Đèn 5', LAMP_06: 'Đèn 6', LAMP_07: 'Đèn 7'
+      };
+      const devName = result.data.deviceName || defaultNames[deviceCode] || deviceCode;
       if (switchEl) switchEl.checked = isChecked;
       if (bulbEl) {
         if (isChecked) bulbEl.classList.add('active');
@@ -556,7 +883,9 @@ async function onDeviceToggle(deviceCode, isChecked) {
 // Hàm Bật hết / Tắt hết tất cả các đèn
 window.toggleAllDevices = async function(action) {
   const isChecked = (action === 'ON');
-  const codes = ['LAMP_01', 'LAMP_02', 'LAMP_03'];
+  const codes = currentDevices.length > 0
+      ? currentDevices.map(d => d.code)
+      : ['LAMP_01', 'LAMP_02', 'LAMP_03'];
 
   codes.forEach(c => {
     pendingDeviceToggles.add(c);
@@ -627,7 +956,7 @@ function handleIncomingDeviceUpdate(data) {
 // ======================= 2. SENSOR DATA VIEW (UC03) =======================
 
 const SENSOR_COLUMNS_DEF = [
-  { key: 'id', label: 'ID', width: '70px', render: item => `<td>${item.id}</td>` },
+  { key: 'id', label: 'ID', width: '70px', render: (item, idx) => `<td>${item.id ?? (idx + 1)}</td>` },
   { key: 'user_id', label: 'ID người dùng', width: '130px', render: item => `<td>${item.user_id || 1}</td>` },
   { 
     key: 'sensor_type', 
@@ -676,6 +1005,7 @@ async function renderSensorTable(container) {
         <option value="Nhiệt độ" ${sensorPageState.sensorType === 'Nhiệt độ' ? 'selected' : ''}>Nhiệt độ</option>
         <option value="Độ ẩm" ${sensorPageState.sensorType === 'Độ ẩm' ? 'selected' : ''}>Độ ẩm</option>
         <option value="Ánh sáng" ${sensorPageState.sensorType === 'Ánh sáng' ? 'selected' : ''}>Ánh sáng</option>
+        <option value="Thời gian">Thời gian</option>
       </select>
 
       <button class="btn-filter-custom" onclick="filterSensorData()">Lọc</button>
@@ -744,24 +1074,44 @@ async function loadSensorData() {
     const res = await fetch(url);
     const data = await res.json();
 
+    if (data && Array.isArray(data.data)) {
+      data.data = data.data.filter(item => !String(item.measured_at).startsWith('2026-08-12'));
+      if (data.data.length > 0) {
+        localStorage.setItem('cached_sensor_history', JSON.stringify(data));
+      }
+    }
+
     sensorPageState.total = data.total;
-    if (totalEl) totalEl.innerText = `Tổng:${data.total}`;
+    if (totalEl) totalEl.innerText = `Tổng: ${data.total}`;
 
     if (!data.data || data.data.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${activeCols.length}" style="text-align: center; color: var(--text-muted); padding: 30px;">Không tìm thấy dữ liệu nào phù hợp!</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${activeCols.length}" style="text-align: center; color: var(--text-muted); padding: 30px;">Chưa có dữ liệu đo cảm biến thực tế!</td></tr>`;
       renderCustomPagination('sensor-pagination-container', data.page, data.totalPages, sensorPageState.pageSize, changeSensorPage, changeSensorPageSize);
       return;
     }
 
-    tbody.innerHTML = data.data.map(item => `
+    tbody.innerHTML = data.data.map((item, idx) => `
       <tr>
-        ${activeCols.map(c => c.render(item)).join('')}
+        ${activeCols.map(c => c.render(item, idx)).join('')}
       </tr>
     `).join('');
 
     renderCustomPagination('sensor-pagination-container', data.page, data.totalPages, sensorPageState.pageSize, changeSensorPage, changeSensorPageSize);
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="${activeCols.length}" style="text-align: center; color: var(--danger-color); padding: 20px;">Lỗi: ${err.message}</td></tr>`;
+    const cachedRaw = localStorage.getItem('cached_sensor_history');
+    if (cachedRaw) {
+      const cached = JSON.parse(cachedRaw);
+      const validCached = (cached.data || []).filter(item => !String(item.measured_at).startsWith('2026-08-12'));
+      if (totalEl) totalEl.innerText = `Tổng: ${validCached.length} (Bản ghi gần nhất)`;
+      tbody.innerHTML = validCached.map(item => `
+        <tr>
+          ${activeCols.map(c => c.render(item)).join('')}
+        </tr>
+      `).join('');
+      renderCustomPagination('sensor-pagination-container', cached.page || 1, cached.totalPages || 1, sensorPageState.pageSize, changeSensorPage, changeSensorPageSize);
+    } else {
+      tbody.innerHTML = `<tr><td colspan="${activeCols.length}" style="text-align: center; color: var(--danger-color); padding: 20px;">Chưa có bản ghi cảm biến nào!</td></tr>`;
+    }
   }
 }
 
@@ -817,7 +1167,7 @@ function changeSensorPageSize(size) {
 // ======================= 3. ACTION HISTORY VIEW (UC05) =======================
 
 const HISTORY_COLUMNS_DEF = [
-  { key: 'id', label: 'ID', width: '70px', render: item => `<td>${item.id}</td>` },
+  { key: 'id', label: 'ID', width: '70px', render: (item, idx) => `<td>${item.id ?? (idx + 1)}</td>` },
   { key: 'user_id', label: 'ID người dùng', width: '120px', render: item => `<td>${item.user_id || 1}</td>` },
   { key: 'device_name', label: 'Tên thiết bị', render: item => `<td style="font-weight: 800;">${item.device_name || item.device_code || ''}</td>` },
   { 
@@ -870,33 +1220,42 @@ async function renderActionHistoryTable(container) {
       <h2 class="page-title" style="color: #2e7d32; font-size: 22px; font-weight: 700; text-transform: none; letter-spacing: normal;">Lịch sử hoạt động</h2>
     </div>
 
-    <!-- Filter Bar (Matching Screenshot 2) -->
-    <div class="filter-bar">
-      <div class="search-input-wrap">
+<!-- Filter Bar với 3 Dropdown tách riêng theo cột -->
+    <div class="filter-bar" style="flex-wrap: wrap; gap: 8px;">
+      <div class="search-input-wrap" style="flex: 1; min-width: 240px;">
         <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input type="text" class="search-input" id="history-search-input" 
                placeholder="12/08/2026,15:31:54,12/08/2026 15:31:54,20,12:34,12/8/2026-15/08/2026,..." 
                value="${historyPageState.keyword}">
       </div>
 
-      <!-- Bo loc theo cac cot trong csdl: khi chon se chi hien cot co ten tuong ung -->
-      <select id="history-col-select" class="filter-col-select" onchange="onHistoryFilterChange(this.value)">
-        <option value="all" ${historyPageState.filterValue === 'all' ? 'selected' : ''}>Tất cả</option>
-        <optgroup label="Tên thiết bị">
-          <option value="device_name:LAMP_01" ${historyPageState.filterValue === 'device_name:LAMP_01' ? 'selected' : ''}>LAMP_01</option>
-          <option value="device_name:LAMP_02" ${historyPageState.filterValue === 'device_name:LAMP_02' ? 'selected' : ''}>LAMP_02</option>
-          <option value="device_name:LAMP_03" ${historyPageState.filterValue === 'device_name:LAMP_03' ? 'selected' : ''}>LAMP_03</option>
-        </optgroup>
-        <optgroup label="Hành động">
-          <option value="action:BẬT" ${historyPageState.filterValue === 'action:BẬT' ? 'selected' : ''}>BẬT</option>
-          <option value="action:TẮT" ${historyPageState.filterValue === 'action:TẮT' ? 'selected' : ''}>TẮT</option>
-        </optgroup>
-        <optgroup label="Trạng thái">
-          <option value="status:Thành công" ${historyPageState.filterValue === 'status:Thành công' ? 'selected' : ''}>Thành công</option>
-          <option value="status:Thất bại" ${historyPageState.filterValue === 'status:Thất bại' ? 'selected' : ''}>Thất bại</option>
-          <option value="status:Chờ" ${historyPageState.filterValue === 'status:Chờ' ? 'selected' : ''}>Chờ</option>
-        </optgroup>
+      <!-- Dropdown 1: Tên thiết bị -->
+      <select id="history-device-select" class="filter-col-select" onchange="onHistoryDeviceChange(this.value)">
+        <option value="all" ${historyPageState.deviceName === 'all' ? 'selected' : ''}>Tên thiết bị: Tất cả</option>
+        <option value="LAMP_01" ${historyPageState.deviceName === 'LAMP_01' ? 'selected' : ''}>LAMP_01</option>
+        <option value="LAMP_02" ${historyPageState.deviceName === 'LAMP_02' ? 'selected' : ''}>LAMP_02</option>
+        <option value="LAMP_03" ${historyPageState.deviceName === 'LAMP_03' ? 'selected' : ''}>LAMP_03</option>
+        <option value="LAMP_04" ${historyPageState.deviceName === 'LAMP_04' ? 'selected' : ''}>LAMP_04</option>
+        <option value="LAMP_05" ${historyPageState.deviceName === 'LAMP_05' ? 'selected' : ''}>LAMP_05</option>
+        <option value="LAMP_06" ${historyPageState.deviceName === 'LAMP_06' ? 'selected' : ''}>LAMP_06</option>
+        <option value="LAMP_07" ${historyPageState.deviceName === 'LAMP_07' ? 'selected' : ''}>LAMP_07</option>
       </select>
+
+      <!-- Dropdown 2: Hành động -->
+      <select id="history-action-select" class="filter-col-select" onchange="onHistoryActionChange(this.value)">
+        <option value="all" ${historyPageState.actionType === 'all' ? 'selected' : ''}>Hành động: Tất cả</option>
+        <option value="BẬT" ${historyPageState.actionType === 'BẬT' ? 'selected' : ''}>BẬT</option>
+        <option value="TẮT" ${historyPageState.actionType === 'TẮT' ? 'selected' : ''}>TẮT</option>
+      </select>
+
+      <!-- Dropdown 3: Trạng thái -->
+      <select id="history-status-select" class="filter-col-select" onchange="onHistoryStatusChange(this.value)">
+        <option value="all" ${historyPageState.status === 'all' ? 'selected' : ''}>Trạng thái: Tất cả</option>
+        <option value="Thành công" ${historyPageState.status === 'Thành công' ? 'selected' : ''}>Thành công</option>
+        <option value="Thất bại" ${historyPageState.status === 'Thất bại' ? 'selected' : ''}>Thất bại</option>
+        <option value="Chờ" ${historyPageState.status === 'Chờ' ? 'selected' : ''}>Chờ</option>
+      </select>
+
       <button class="btn-filter-custom" onclick="filterActionHistory()">Lọc</button>
       <button class="btn-refresh-custom" onclick="resetActionHistoryFilter()" title="Làm mới">C</button>
     </div>
@@ -953,21 +1312,22 @@ async function loadActionHistoryData() {
   const totalEl = document.getElementById('history-total-count');
   if (!tbody || !thead) return;
 
-  const { page, pageSize, filterValue, keyword, sort } = historyPageState;
+  const { page, pageSize, deviceName, actionType, status, keyword, sort } = historyPageState;
 
-  // Luôn giữ nguyên đầy đủ 7 cột của bảng
   const activeCols = HISTORY_COLUMNS_DEF;
   thead.innerHTML = `<tr>${activeCols.map(c => `<th ${c.width ? `style="width: ${c.width};"` : ''}>${c.label}</th>`).join('')}</tr>`;
 
-  let filterCol = 'all';
-  let filterVal = '';
-  if (filterValue && filterValue !== 'all' && filterValue.includes(':')) {
-    const idx = filterValue.indexOf(':');
-    filterCol = filterValue.slice(0, idx);
-    filterVal = filterValue.slice(idx + 1);
-  }
+  const params = new URLSearchParams({
+    page,
+    pageSize,
+    device_name: deviceName,
+    action: actionType,
+    status: status,
+    keyword: keyword,
+    sort: sort
+  });
 
-  const url = `${API_BASE}/api/action-history?page=${page}&pageSize=${pageSize}&filterCol=${encodeURIComponent(filterCol)}&filterVal=${encodeURIComponent(filterVal)}&keyword=${encodeURIComponent(keyword)}&sort=${sort}`;
+  const url = `${API_BASE}/api/action-history?${params.toString()}`;
 
   try {
     const res = await fetch(url);
@@ -982,9 +1342,9 @@ async function loadActionHistoryData() {
       return;
     }
 
-    tbody.innerHTML = data.data.map(item => `
+    tbody.innerHTML = data.data.map((item, idx) => `
       <tr>
-        ${activeCols.map(c => c.render(item)).join('')}
+        ${activeCols.map(c => c.render(item, idx)).join('')}
       </tr>
     `).join('');
 
@@ -994,44 +1354,56 @@ async function loadActionHistoryData() {
   }
 }
 
-function onHistoryFilterChange(val) {
-  historyPageState.filterValue = val;
+function onHistoryDeviceChange(val) {
+  historyPageState.deviceName = val;
+  historyPageState.page = 1;
+  loadActionHistoryData();
+}
+
+function onHistoryActionChange(val) {
+  historyPageState.actionType = val;
+  historyPageState.page = 1;
+  loadActionHistoryData();
+}
+
+function onHistoryStatusChange(val) {
+  historyPageState.status = val;
   historyPageState.page = 1;
   loadActionHistoryData();
 }
 
 function filterActionHistory() {
   const input = document.getElementById('history-search-input');
-  const colSelect = document.getElementById('history-col-select');
+  const devSelect = document.getElementById('history-device-select');
+  const actSelect = document.getElementById('history-action-select');
+  const stSelect = document.getElementById('history-status-select');
+
   if (input) historyPageState.keyword = input.value.trim();
-  if (colSelect) historyPageState.filterValue = colSelect.value;
+  if (devSelect) historyPageState.deviceName = devSelect.value;
+  if (actSelect) historyPageState.actionType = actSelect.value;
+  if (stSelect) historyPageState.status = stSelect.value;
+
   historyPageState.page = 1;
   loadActionHistoryData();
 }
 
 function resetActionHistoryFilter() {
   const input = document.getElementById('history-search-input');
-  const colSelect = document.getElementById('history-col-select');
+  const devSelect = document.getElementById('history-device-select');
+  const actSelect = document.getElementById('history-action-select');
+  const stSelect = document.getElementById('history-status-select');
   const sortSelect = document.getElementById('history-sort-select');
-  if (input) input.value = '';
-  if (colSelect) colSelect.value = 'all';
-  if (sortSelect) sortSelect.value = 'desc';
-  historyPageState.keyword = '';
-  historyPageState.filterValue = 'all';
-  historyPageState.sort = 'desc';
-  historyPageState.page = 1;
-  loadActionHistoryData();
-}
 
-function resetActionHistoryFilter() {
-  const input = document.getElementById('history-search-input');
-  const colSelect = document.getElementById('history-col-select');
-  const sortSelect = document.getElementById('history-sort-select');
   if (input) input.value = '';
-  if (colSelect) colSelect.value = 'all';
+  if (devSelect) devSelect.value = 'all';
+  if (actSelect) actSelect.value = 'all';
+  if (stSelect) stSelect.value = 'all';
   if (sortSelect) sortSelect.value = 'desc';
+
   historyPageState.keyword = '';
-  historyPageState.column = 'all';
+  historyPageState.deviceName = 'all';
+  historyPageState.actionType = 'all';
+  historyPageState.status = 'all';
   historyPageState.sort = 'desc';
   historyPageState.page = 1;
   loadActionHistoryData();
@@ -1213,7 +1585,7 @@ async function renderProfile(container) {
               <p>Đặc tả các RESTful API endpoints</p>
             </div>
           </div>
-          <a href="https://documenter.getpostman.com" target="_blank" class="btn btn-primary" style="padding: 6px 12px; font-size: 12px; text-decoration: none;">Tài liệu API</a>
+          <a href="https://nguyenngocminh05082005-4196491.postman.co/workspace/B23DCAT197_-Nguy%25E1%25BB%2585n-Ng%25E1%25BB%258Dc-Minh's-~b2d02e1f-6c70-40f4-8ce4-28fd01d07bfc/collection/59126630-51478315-8643-44e1-9030-a0db198c0e40" target="_blank" class="btn btn-primary" style="padding: 6px 12px; font-size: 12px; text-decoration: none;">Tài liệu API</a>
         </div>
 
         <!-- 4. PDF Report -->
@@ -1448,14 +1820,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // 5. Initial View (Supports hash routing like #profile, #sensors, #history)
   if (!['login', 'register'].includes(initialHash)) {
     const initialView = initialHash || 'dashboard';
-    navigateTo(['dashboard', 'sensors', 'history', 'profile'].includes(initialView) ? initialView : 'dashboard');
+    navigateTo(['dashboard','live-dashboard','sensors', 'history', 'profile'].includes(initialView) ? initialView : 'dashboard');
   }
 
   window.addEventListener('hashchange', () => {
     const v = window.location.hash.replace('#', '');
     if (v === 'login' || v === 'register') {
       showAuthScreen(v);
-    } else if (['dashboard', 'sensors', 'history', 'profile'].includes(v)) {
+    } else if (['dashboard','live-dashboard', 'sensors', 'history', 'profile'].includes(v)) {
       hideAuthScreen();
       navigateTo(v);
     }
