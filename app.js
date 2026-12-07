@@ -1588,7 +1588,7 @@ async function renderProfile(container) {
           <a href="https://nguyenngocminh05082005-4196491.postman.co/workspace/B23DCAT197_-Nguy%25E1%25BB%2585n-Ng%25E1%25BB%258Dc-Minh's-~b2d02e1f-6c70-40f4-8ce4-28fd01d07bfc/collection/59126630-51478315-8643-44e1-9030-a0db198c0e40" target="_blank" class="btn btn-primary" style="padding: 6px 12px; font-size: 12px; text-decoration: none;">Tài liệu API</a>
         </div>
 
-        <!-- 4. PDF Report -->
+<!-- 4. PDF Report -->
         <div class="resource-link-item">
           <div class="resource-meta">
             <div class="resource-icon" style="background: #fee2e2; color: #dc2626;">
@@ -1599,10 +1599,12 @@ async function renderProfile(container) {
               <p>Báo cáo BTL IoT PTIT hoàn chỉnh</p>
             </div>
           </div>
-          <button class="btn btn-primary" style="padding: 6px 12px; font-size: 12px;" onclick="showToast('Đang tải file báo cáo BTL...', 'success')">Tải tài liệu</button>
+          <a href="/docs/Bao cao IoT-Nguyen Ngoc Minh.pdf" 
+             download="Bao cao IoT-Nguyen Ngoc Minh.pdf" 
+             class="btn btn-primary" 
+             style="padding: 6px 12px; font-size: 12px; text-decoration: none;"
+             onclick="showToast('Đang tải file báo cáo BTL...', 'success')">Tải tài liệu</a>
         </div>
-      </div>
-    </div>
   `;
 }
 
